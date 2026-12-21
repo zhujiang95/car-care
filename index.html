@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>爱车保养</title>
+<link rel="stylesheet" href="css/style.css?v=20261221a">
+</head>
+<body>
+
+<!-- 顶部栏 -->
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-seal">🚗</div>
+    <div class="brand-text">
+      <h1>爱车保养</h1>
+      <span id="hdrSub">添加一辆车，开始记录</span>
+    </div>
+  </div>
+  <div class="topbar-tools">
+    <button class="icon-btn" id="btnHome" title="返回小家庭">⌂</button>
+  </div>
+</header>
+
+<!-- 主区 -->
+<main id="main">
+  <section class="view active" id="view-vehicles">
+    <div class="scroll-area" id="vehWrap"></div>
+  </section>
+  <section class="view" id="view-service">
+    <div class="scroll-area" id="svcWrap"></div>
+  </section>
+  <section class="view" id="view-fuel">
+    <div class="scroll-area" id="fuelWrap"></div>
+  </section>
+  <section class="view" id="view-me">
+    <div class="scroll-area" id="meWrap"></div>
+  </section>
+  <div class="fab-col"><button class="fab" id="fab">＋ 新车</button></div>
+</main>
+
+<!-- 底部导航 -->
+<nav class="tabbar">
+  <button id="tab-vehicles" class="on">
+    <svg viewBox="0 0 24 24"><path d="M4 15l1.5-5.5A2 2 0 0 1 7.4 8h9.2a2 2 0 0 1 1.9 1.5L20 15"/><path d="M3.5 15h17a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1h-1.6"/><path d="M3.5 15a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h1.6"/><circle cx="7.5" cy="17" r="1.8"/><circle cx="16.5" cy="17" r="1.8"/></svg>
+    <span>车辆</span>
+  </button>
+  <button id="tab-service">
+    <svg viewBox="0 0 24 24"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L4 17l3 3 4.7-4.7a4.5 4.5 0 0 0 6-6L15 12l-3-3z"/></svg>
+    <span>保养</span>
+  </button>
+  <button id="tab-fuel">
+    <svg viewBox="0 0 24 24"><path d="M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M3 21h14"/><path d="M15 10h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V9l-2.5-2.5"/><path d="M7 7h6"/></svg>
+    <span>加油</span>
+  </button>
+  <button id="tab-me">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+    <span>我的</span>
+  </button>
+</nav>
+
+<!-- 隐藏文件输入 -->
+<input type="file" id="svcPhotoInput" accept="image/*" style="display:none">
+<input type="file" id="importInput" accept="application/json,.json" style="display:none">
+
+<!-- 底部弹层 -->
+<div class="sheet-mask" id="sheetMask">
+  <div class="sheet"><div id="sheetBody"></div></div>
+</div>
+
+<!-- 确认弹窗 -->
+<div class="modal-mask" id="modalMask">
+  <div class="modal">
+    <div class="modal-title" id="modalTitle"></div>
+    <div class="modal-msg" id="modalMsg"></div>
+    <div class="modal-btns">
+      <button id="modalCancel">取消</button>
+      <button id="modalOk" class="danger">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 照片放大层 -->
+<div id="photoMask"><img id="photoBig" alt=""></div>
+
+<div class="toast" id="toast"></div>
+<div class="data-ver" id="dataVer"></div>
+
+<!-- 宿主环境（小家庭加载时存在；独立运行时 404 忽略） -->
+<script src="../../js/host.js?v=1.1.0"></script>
+<script src="../../js/sync.js?v=1.1.0"></script>
+<script src="js/store.js?v=20261221a"></script>
+<script src="js/app.js?v=20261221a"></script>
+</body>
+</html>
