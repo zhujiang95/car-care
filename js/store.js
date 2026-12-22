@@ -466,7 +466,8 @@ window.CC.version = '1.0.0';
           store.meta[name].dirty = !!v;
           saveJSON(META_KEY[name], store.meta[name]);
         },
-        isEmpty: function (d) { return !Array.isArray(d) || d.length === 0; }
+        isEmpty: function (d) { return !Array.isArray(d) || d.length === 0; },
+        merge: function (remote) { return window.XJSync.unionById(store.data[name], remote); }
       });
     });
   }
