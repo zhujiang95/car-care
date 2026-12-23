@@ -6,7 +6,11 @@
  *   vehicle = { id, name, type:'car'|'moto'|'ev', plate, boughtDate, odo,
  *               cycles: { 项目名: {km, months} }（0 = 该维度不提醒） }
  *   service = { id, vehicleId, date, odo, items:[{name,cost}], cost, note, photos:[dataURL] }
- *   fuel    = { id, vehicleId, date, odo, liters, price, total, full }
+ *   fuel    = { id, vehicleId, date, odo, liters, price, total, full,
+ *               volume, paid }
+ *             volume=加油量(升) paid=实付金额(元)，油价=paid/volume 自动算；
+ *             旧数据无这两个字段时 norm 补 0（油价按 0 处理即不显示），
+ *             liters/total 保留并与 volume/paid 同步写，供满箱法油耗与年花费统计复用
  * 备份导出：AndroidBridge.saveBackup(json, fileName)，文件名 日期_版本号.json
  */
 window.CC = window.CC || {};
@@ -158,7 +162,9 @@ window.CC.version = '1.0.0';
       liters: num(r.liters),
       price: num(r.price),
       total: num(r.total),
-      full: !!r.full
+      full: !!r.full,
+      volume: num(r.volume),
+      paid: num(r.paid)
     };
   }
 

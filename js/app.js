@@ -20,6 +20,10 @@
   function fmtDate(d) { // 2026-12-21 -> 12-21
     return d ? d.slice(5).replace('-', '/') : '—';
   }
+  // 油价（元/升）= 实付金额 ÷ 加油量；只填其一返回 0（显示层按 0 = 不显示）
+  function fmtUnitPrice(volume, paid) {
+    return (volume > 0 && paid > 0) ? Math.round(paid / volume * 100) / 100 : 0;
+  }
   var toastTimer = null;
   function toast(msg) {
     var el = $('toast');
@@ -570,45 +574,137 @@
       '<div class="sum-box"><b>' + yearCnt + '</b><span>' + (state.fuelFilter ? '该车今年' : '今年') + '次数</span></div>' +
       '<div class="sum-box"><b>' + S.data.fuel.length + '</b><span>累计记录</span></div>' +
       '</div>' +
-      trendHtml(state.fuelFilter, cmap);
+      lineChartHtml(state.fuelFilter, cmap);
     if (!recs.length) {
       html += '<div class="empty-tip"><div class="empty-art">🧾</div>还没有加油记录<br>点右下角「+ 记加油」</div>';
     } else {
       html += recs.map(function (r) {
         var c = cmap[r.id];
         var v = S.vehicle(r.vehicleId);
-        var unit = v && v.type === 'ev' ? '度' : '升';
+        var isEv = v && v.type === 'ev';
+        var unit = isEv ? '度' : '升';
+        var up = fmtUnitPrice(r.volume, r.paid); // 旧数据 volume/paid 缺失 → 0，按 — 显示
         return '<div class="rec-card" data-id="' + r.id + '">' +
           '<div class="rec-head"><span class="rec-date">' + esc(r.date) + '</span>' +
           '<span class="rec-veh">' + esc(S.vehicleName(r.vehicleId)) + '</span>' +
-          '<b class="rec-cost">¥' + fmtMoney(r.total) + '</b></div>' +
-          '<div class="rec-items">' + r.liters + ' ' + unit + (r.price ? ' × ' + r.price + ' 元/' + (v && v.type === 'ev' ? '度' : '升') : '') +
+          '<b class="rec-cost">' + (r.paid > 0 ? '¥' + fmtMoney(r.paid) : '—') + '</b></div>' +
+          '<div class="rec-items">' + (r.volume > 0 ? r.volume + ' ' + unit : '—') +
+          (up > 0 ? ' × ' + up + ' 元/' + unit : '') +
           ' · ' + r.odo.toLocaleString() + ' km</div>' +
           '<div class="rec-foot"><span>' + (r.full ? '加满/充满' : '未加满') + '</span><span class="grow"></span>' +
-          (c ? '<span class="rec-cons">' + c.cons + ' ' + (v && v.type === 'ev' ? 'kWh' : 'L') + '/100km · ¥' + c.costKm + '/km</span>' : '') +
+          (c && c.cons > 0 ? '<span class="rec-cons">' + c.cons + ' ' + (isEv ? 'kWh' : 'L') + '/100km · ¥' + c.costKm + '/km</span>' : '') +
           '</div></div>';
       }).join('');
     }
     wrap.innerHTML = html;
   }
 
-  function trendHtml(filterVid, cmap) {
+  /* ---------- 油耗 / 单价 SVG 折线图（纯手写 SVG，无图表库） ----------
+   * X 轴 = 加油序号（底部标日期），油耗线按左侧刻度归一化（橙）、
+   * 单价线按右侧刻度归一化（蓝），各画 polyline + 数据点圆点，
+   * 最新值在末端标注；有效记录不足 2 条时显示提示。
+   */
+  function lineChartHtml(filterVid, cmap) {
     if (!filterVid) return '';
     var v = S.vehicle(filterVid);
     if (!v) return '';
-    var recs = S.fuelOf(filterVid).filter(function (r) { return cmap[r.id]; }).slice(0, 10);
-    if (recs.length < 2) return '';
     var isEv = v.type === 'ev';
-    var max = 0;
-    recs.forEach(function (r) { max = Math.max(max, cmap[r.id].cons); });
-    var rows = recs.reverse().map(function (r) {
-      var c = cmap[r.id];
-      var pct = max > 0 ? Math.max(6, Math.round(c.cons / max * 100)) : 6;
-      return '<div class="trend-row"><span class="tr-label">' + esc(fmtDate(r.date)) + '</span>' +
-        '<div class="tr-track"><div class="tr-fill" style="width:' + pct + '%"></div></div>' +
-        '<span class="tr-num">' + c.cons + (isEv ? ' kWh' : ' L') + '</span></div>';
-    }).join('');
-    return '<div class="trend-card"><div class="trend-title">近 ' + recs.length + ' 次' + (isEv ? '充电' : '加油') + '消耗（满箱/满电法）</div>' + rows + '</div>';
+    var fullWord = isEv ? '充满' : '加满';
+    var recs = S.fuelOf(filterVid).filter(function (r) {
+      return cmap[r.id] && cmap[r.id].cons > 0;
+    }).slice(0, 10);
+    if (recs.length < 2) {
+      return '<div class="trend-card"><div class="trend-title">' + (isEv ? '充电' : '加油') + '油耗 / 单价走势</div>' +
+        '<div class="chart-empty">' + (recs.length
+          ? '已有 1 次有效记录：再「' + fullWord + '」一次即可生成折线图'
+          : '暂无数据：相邻两次「' + fullWord + '」之间才能算出' + (isEv ? '电耗' : '油耗')) + '</div></div>';
+    }
+    recs = recs.reverse(); // 旧 → 新，最新一次在最右
+    var n = recs.length;
+    var consArr = recs.map(function (r) { return cmap[r.id].cons; });
+    // 单价口径与列表一致：paid/volume 自动算；旧数据无 paid/volume 时回退手填价补点
+    var priceArr = recs.map(function (r) { return fmtUnitPrice(r.volume, r.paid) || r.price || 0; });
+    var hasPrice = priceArr.some(function (x) { return x > 0; });
+
+    // ---- 布局：viewBox 320x168，随容器宽自适应 ----
+    var W = 320, H = 168;
+    var x0 = 34, x1 = 288, yTop = 16, yBot = 124, yDate = 142;
+    function xPos(i) { return x0 + (x1 - x0) * i / (n - 1); }
+    function rangeOf(arr) {
+      var min = Math.min.apply(null, arr), max = Math.max.apply(null, arr);
+      return max === min ? [min - 1, max + 1] : [min, max];
+    }
+    function ticksOf(min, max) {
+      var out = [];
+      for (var k = 0; k < 4; k++) out.push(max - (max - min) * k / 3);
+      return out;
+    }
+    function yPos(val, min, max) { // Y 轴归一化到绘图区
+      if (max === min) return (yTop + yBot) / 2;
+      return yBot - (val - min) / (max - min) * (yBot - yTop);
+    }
+    var consR = rangeOf(consArr), consTicks = ticksOf(consR[0], consR[1]);
+    var priceR = rangeOf(priceArr), priceTicks = hasPrice ? ticksOf(priceR[0], priceR[1]) : null;
+    function polyPoints(arr, min, max) {
+      var pts = [];
+      for (var i = 0; i < n; i++) pts.push(xPos(i).toFixed(1) + ',' + yPos(arr[i], min, max).toFixed(1));
+      return pts.join(' ');
+    }
+    function dots(arr, min, max, color) {
+      var out = '';
+      for (var i = 0; i < n; i++) {
+        out += '<circle cx="' + xPos(i).toFixed(1) + '" cy="' + yPos(arr[i], min, max).toFixed(1) +
+          '" r="2.6" fill="' + color + '" stroke="var(--surface)" stroke-width="1"/>';
+      }
+      return out;
+    }
+    // X 轴日期标注：点多时隔一个标一个，末位（最新）必标
+    var dateIdx = {};
+    var i;
+    for (i = 0; i < n; i++) if (n <= 6 || i % 2 === 0) dateIdx[i] = 1;
+    if (n > 6 && n % 2 === 0) { delete dateIdx[n - 2]; dateIdx[n - 1] = 1; }
+
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="油耗与单价折线图">';
+    // 水平网格 + 左（油耗）右（单价）刻度
+    for (i = 0; i < 4; i++) {
+      var gy = yTop + (yBot - yTop) * i / 3;
+      if (i === 1 || i === 2) svg += '<line x1="' + x0 + '" y1="' + gy + '" x2="' + x1 + '" y2="' + gy + '" stroke="var(--line)" stroke-dasharray="3 3"/>';
+      svg += '<text x="' + (x0 - 5) + '" y="' + (gy + 3) + '" text-anchor="end" font-size="9" fill="var(--accent)" opacity=".9">' + consTicks[i].toFixed(1) + '</text>';
+      if (hasPrice) svg += '<text x="' + (x1 + 5) + '" y="' + (gy + 3) + '" text-anchor="start" font-size="9" fill="var(--primary)" opacity=".9">' + priceTicks[i].toFixed(2) + '</text>';
+    }
+    // 轴线与日期
+    svg += '<line x1="' + x0 + '" y1="' + yTop + '" x2="' + x0 + '" y2="' + yBot + '" stroke="var(--line)"/>';
+    svg += '<line x1="' + x0 + '" y1="' + yBot + '" x2="' + x1 + '" y2="' + yBot + '" stroke="var(--muted)" stroke-width="1"/>';
+    for (i in dateIdx) {
+      svg += '<text x="' + xPos(+i).toFixed(1) + '" y="' + yDate + '" text-anchor="middle" font-size="9" fill="var(--muted)">' + fmtDate(recs[i].date) + '</text>';
+    }
+    // 单价线（蓝，先画让油耗线在上层）
+    if (hasPrice) {
+      svg += '<polyline points="' + polyPoints(priceArr, priceR[0], priceR[1]) +
+        '" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+        dots(priceArr, priceR[0], priceR[1], 'var(--primary)');
+    }
+    // 油耗线（橙）
+    svg += '<polyline points="' + polyPoints(consArr, consR[0], consR[1]) +
+      '" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+      dots(consArr, consR[0], consR[1], 'var(--accent)');
+    // 最新值标注（两标注过近时上下错开）
+    var lblConsY = yPos(consArr[n - 1], consR[0], consR[1]) - 8;
+    var lblPriceY = null;
+    if (hasPrice) {
+      lblPriceY = yPos(priceArr[n - 1], priceR[0], priceR[1]) - 8;
+      if (Math.abs(lblConsY - lblPriceY) < 13) lblPriceY = Math.max(yPos(priceArr[n - 1], priceR[0], priceR[1]) + 16, yTop + 10);
+    }
+    svg += '<text x="' + (x1 - 5) + '" y="' + lblConsY.toFixed(1) + '" text-anchor="end" font-size="10" font-weight="700" fill="var(--accent)">' + consArr[n - 1].toFixed(1) + '</text>';
+    if (hasPrice) svg += '<text x="' + (x1 - 5) + '" y="' + lblPriceY.toFixed(1) + '" text-anchor="end" font-size="10" font-weight="700" fill="var(--primary)">' + priceArr[n - 1].toFixed(2) + '</text>';
+    svg += '</svg>';
+
+    return '<div class="trend-card"><div class="trend-title">近 ' + n + ' 次' + (isEv ? '充电' : '加油') + '油耗 / 单价走势（满箱/满电法）</div>' +
+      '<div class="chart-box">' + svg + '</div>' +
+      '<div class="chart-legend">' +
+      '<span class="cl-item cl-cons">' + (isEv ? '电耗 kWh/100km' : '油耗 L/100km') + '</span>' +
+      '<span class="cl-item cl-price' + (hasPrice ? '' : ' cl-off') + '">' + (isEv ? '电价 元/度' : '油价 元/升') + (hasPrice ? '' : ' · 暂无') + '</span>' +
+      '</div></div>';
   }
 
   $('fuelWrap').addEventListener('click', function (e) {
@@ -629,16 +725,18 @@
     var v = S.vehicle(r.vehicleId);
     var cmap = S.consumption(r.vehicleId);
     var c = cmap[r.id];
-    var unit = v && v.type === 'ev' ? '度(kWh)' : '升(L)';
+    var isEv = v && v.type === 'ev';
+    var unit = isEv ? '度(kWh)' : '升(L)';
+    var up = fmtUnitPrice(r.volume, r.paid);
     openSheet(
-      '<div class="f-title">' + (v && v.type === 'ev' ? '充电详情' : '加油详情') + '</div>' +
+      '<div class="f-title">' + (isEv ? '充电详情' : '加油详情') + '</div>' +
       '<div class="f-sub">' + esc(S.vehicleName(r.vehicleId)) + ' · ' + esc(r.date) + '</div>' +
       '<div class="d-info-row"><div class="ir-label">表显里程</div><div class="ir-val">' + r.odo.toLocaleString() + ' km</div></div>' +
-      '<div class="d-info-row"><div class="ir-label">加入量</div><div class="ir-val">' + r.liters + ' ' + unit + '</div></div>' +
-      (r.price ? '<div class="d-info-row"><div class="ir-label">单价</div><div class="ir-val">¥' + r.price + '/' + (v && v.type === 'ev' ? '度' : '升') + '</div></div>' : '') +
-      '<div class="d-info-row"><div class="ir-label">总金额</div><div class="ir-val" style="color:var(--accent);font-weight:700">¥' + fmtMoney(r.total) + '</div></div>' +
+      '<div class="d-info-row"><div class="ir-label">' + (isEv ? '充电量' : '加油量') + '</div><div class="ir-val">' + (r.volume > 0 ? r.volume + ' ' + unit : '—') + '</div></div>' +
+      '<div class="d-info-row"><div class="ir-label">' + (isEv ? '电价' : '油价') + '</div><div class="ir-val">' + (up > 0 ? '¥' + up + '/' + (isEv ? '度' : '升') : '—') + '</div></div>' +
+      '<div class="d-info-row"><div class="ir-label">实付金额</div><div class="ir-val" style="color:var(--accent);font-weight:700">' + (r.paid > 0 ? '¥' + fmtMoney(r.paid) : '—') + '</div></div>' +
       '<div class="d-info-row"><div class="ir-label">是否加满</div><div class="ir-val">' + (r.full ? '是' : '否') + '</div></div>' +
-      (c ? '<div class="d-info-row"><div class="ir-label">本次消耗</div><div class="ir-val">' + c.cons + ' ' + (v && v.type === 'ev' ? 'kWh' : 'L') + '/100km · ¥' + c.costKm + '/km</div></div>' : '') +
+      (c && c.cons > 0 ? '<div class="d-info-row"><div class="ir-label">本次消耗</div><div class="ir-val">' + c.cons + ' ' + (isEv ? 'kWh' : 'L') + '/100km · ¥' + c.costKm + '/km</div></div>' : '') +
       '<div class="d-acts">' +
       '<button class="btn" id="fdEdit">编辑</button>' +
       '<button class="btn danger" id="fdDel">删除</button>' +
@@ -662,13 +760,13 @@
     var vid = r ? r.vehicleId : (presetVid || state.fuelFilter || (S.data.vehicles[0] || {}).id || '');
     var v0 = S.vehicle(vid);
     var isEv0 = v0 && v0.type === 'ev';
+    // 编辑旧记录（无 volume/paid）时用 liters/total 预填，保存即迁移到新字段
     var d = {
       vehicleId: vid,
       date: r ? r.date : S.todayStr(),
       odo: r ? r.odo : (v0 ? v0.odo : ''),
-      liters: r ? r.liters : '',
-      price: r ? r.price : '',
-      total: r ? r.total : null,
+      volume: r ? (r.volume || r.liters || '') : '',
+      paid: r ? (r.paid || r.total || '') : '',
       full: r ? r.full : true
     };
     var vehOpts = S.data.vehicles.map(function (v) {
@@ -676,61 +774,65 @@
     }).join('');
     openSheet(
       '<div class="f-title">' + (editing ? '编辑记录' : '记一笔加油 / 充电') + '</div>' +
-      '<div class="f-sub">加满/充满两次之间的记录会自动算出油耗（电耗）</div>' +
+      '<div class="f-sub">单价 = 实付金额 ÷ 加油量，自动算出，无需手填</div>' +
       '<div class="f-field"><label>车辆</label><select class="f-select" id="ffVeh">' + vehOpts + '</select></div>' +
       '<div class="f-row">' +
       '<div class="f-field"><label>日期</label><input class="f-input" id="ffDate" type="date" value="' + d.date + '"></div>' +
       '<div class="f-field"><label>表显里程 (km)</label><input class="f-input" id="ffOdo" type="number" min="0" value="' + (d.odo || '') + '"></div>' +
       '</div>' +
       '<div class="f-row">' +
-      '<div class="f-field"><label><span id="ffLitLabel">' + (isEv0 ? '电量 (kWh)' : '油量 (L)') + '</span></label><input class="f-input" id="ffLiters" type="number" min="0" step="0.01" value="' + (d.liters || '') + '" placeholder="如 45.6"></div>' +
-      '<div class="f-field"><label><span id="ffPriceLabel">单价 (元/' + (isEv0 ? '度' : '升') + ')</span></label><input class="f-input" id="ffPrice" type="number" min="0" step="0.01" value="' + (d.price || '') + '" placeholder="选填"></div>' +
+      '<div class="f-field"><label><span id="ffVolLabel">' + (isEv0 ? '充电量 (度)' : '加油量 (升)') + '</span></label><input class="f-input" id="ffVolume" type="number" min="0" step="0.01" value="' + (d.volume || '') + '" placeholder="如 45.6"></div>' +
+      '<div class="f-field"><label>实付金额 (元)</label><input class="f-input" id="ffPaid" type="number" min="0" step="0.01" value="' + (d.paid || '') + '" placeholder="如 300"></div>' +
       '</div>' +
-      '<div class="f-field"><label>总金额 (元)</label><input class="f-input" id="ffTotal" type="number" min="0" step="0.01" placeholder="单价×油量自动算"></div>' +
+      '<div class="f-price-auto" id="ffPriceAuto"></div>' +
       '<div class="f-switch-row"><span class="fs-label" id="ffFullLabel">' + (isEv0 ? '已充满' : '已加满') + '</span><div class="f-switch' + (d.full ? ' on' : '') + '" id="ffFull"></div></div>' +
       '<div class="f-hint">「加满」用于计算油耗：相邻两次加满之间的加油量 ÷ 里程差 × 100。</div>' +
       '<button class="btn primary block f-submit" id="ffSave">保存</button>'
     );
-    var ffTotal = $('ffTotal');
-    var totalEdited = !!editing;
-    if (editing) ffTotal.value = d.total;
-    function recalcTotal() {
-      if (totalEdited) return;
-      var l = +$('ffLiters').value || 0, p = +$('ffPrice').value || 0;
-      if (l > 0 && p > 0) ffTotal.value = Math.round(l * p * 100) / 100;
+    function curIsEv() {
+      var v = S.vehicle($('ffVeh').value);
+      return !!(v && v.type === 'ev');
     }
-    ffTotal.addEventListener('input', function () { totalEdited = true; });
-    $('ffLiters').addEventListener('input', recalcTotal);
-    $('ffPrice').addEventListener('input', recalcTotal);
+    function recalcUnit() {
+      var vol = +$('ffVolume').value || 0, pd = +$('ffPaid').value || 0;
+      if (vol > 0 && pd > 0) {
+        $('ffPriceAuto').textContent = '单价 ≈ ' + fmtUnitPrice(vol, pd) + ' 元/' + (curIsEv() ? '度' : '升');
+      } else {
+        $('ffPriceAuto').textContent = '单价：加油量与实付金额都填写后自动算出';
+      }
+    }
+    $('ffVolume').addEventListener('input', recalcUnit);
+    $('ffPaid').addEventListener('input', recalcUnit);
     $('ffFull').addEventListener('click', function () {
       d.full = !d.full;
       this.classList.toggle('on', d.full);
     });
     $('ffVeh').addEventListener('change', function () {
-      var v = S.vehicle(this.value);
-      var ev = v && v.type === 'ev';
-      $('ffLitLabel').textContent = ev ? '电量 (kWh)' : '油量 (L)';
-      $('ffPriceLabel').textContent = '单价 (元/' + (ev ? '度' : '升') + ')';
+      var ev = curIsEv();
+      $('ffVolLabel').textContent = ev ? '充电量 (度)' : '加油量 (升)';
       $('ffFullLabel').textContent = ev ? '已充满' : '已加满';
+      recalcUnit();
     });
     $('ffSave').addEventListener('click', function () {
       var vId = $('ffVeh').value;
       if (!vId) { toast('请先在「车辆」页添加车辆'); return; }
-      var liters = Math.max(0, +$('ffLiters').value || 0);
-      var total = Math.max(0, +ffTotal.value || 0);
-      if (!liters && !total) { toast('请填写油量或金额'); return; }
+      var volume = Math.max(0, Math.round((+$('ffVolume').value || 0) * 100) / 100);
+      var paid = Math.max(0, Math.round((+$('ffPaid').value || 0) * 100) / 100);
+      if (!volume && !paid) { toast('请填写加油量或实付金额'); return; }
       var patch = {
         vehicleId: vId, date: $('ffDate').value || S.todayStr(),
         odo: Math.max(0, Math.round(+$('ffOdo').value || 0)),
-        liters: liters, price: Math.max(0, +$('ffPrice').value || 0),
-        total: total, full: d.full
+        volume: volume, paid: paid,
+        // liters/total/price 与新字段同步写：满箱法油耗、年花费统计与旧版本数据兼容
+        liters: volume, total: paid, price: fmtUnitPrice(volume, paid),
+        full: d.full
       };
       if (editing) { S.updateFuel(r.id, patch); toast('已保存'); }
       else { S.addFuel(patch); toast('已记录'); }
       closeSheet();
       refresh();
     });
-    if (!editing) recalcTotal();
+    recalcUnit();
   }
 
   /* ---------- 照片放大 ---------- */
@@ -860,6 +962,8 @@
   function boot() {
     $('dataVer').textContent = 'v' + VERSION;
     if (window.XJSync) window.XJSync.init();
+    // 只有一辆车时默认选中该车：加油页统计与折线图按车渲染，直接可见
+    if (S.data.vehicles.length === 1) state.fuelFilter = S.data.vehicles[0].id;
     switchTab('vehicles');
   }
   boot();
