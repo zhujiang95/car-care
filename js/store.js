@@ -14,7 +14,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)，文件名 日期_版本号.json
  */
 window.CC = window.CC || {};
-window.CC.version = '1.0.0';
+window.CC.version = '1.1.0';
 
 (function () {
   'use strict';
@@ -345,6 +345,23 @@ window.CC.version = '1.0.0';
    * 每个周期项目：找该项目最近一次保养记录作基准；无记录则以上牌日期/0km 为基准。
    * over = 已过期；soon = 7 天内或 500km 内（含过期）；两者用于列表分级与主页角标。
    */
+  // 日均里程估算：优先用保养+加油记录的首尾样本推算（里程差 ÷ 天数差）；
+  // 样本不足时退回「当前里程 ÷ 购车至今天数」（至少按 30 天均摊）；都不可用返回 0。
+  function dailyKm(v) {
+    var samples = store.serviceOf(v.id).map(function (r) { return { date: r.date, odo: r.odo }; })
+      .concat(store.fuelOf(v.id).map(function (r) { return { date: r.date, odo: r.odo }; }))
+      .sort(function (a, b) { return a.date.localeCompare(b.date) || a.odo - b.odo; });
+    if (samples.length >= 2) {
+      var first = samples[0], last = samples[samples.length - 1];
+      if (last.odo !== first.odo) {
+        return Math.round((last.odo - first.odo) / Math.max(1, diffDays(first.date, last.date)) * 100) / 100;
+      }
+    }
+    if (v.boughtDate) {
+      return Math.round(v.odo / Math.max(30, diffDays(v.boughtDate, todayStr())) * 100) / 100;
+    }
+    return 0;
+  }
   store.dueItems = function (v) {
     var svc = store.data.service.filter(function (r) { return r.vehicleId === v.id; });
     var today = todayStr();
@@ -365,7 +382,17 @@ window.CC.version = '1.0.0';
       var kmLeft = c.km ? Math.round(baseOdo + c.km - v.odo) : null;
       var over = (daysLeft !== null && daysLeft < 0) || (kmLeft !== null && kmLeft < 0);
       var soon = !over && ((daysLeft !== null && daysLeft <= 7) || (kmLeft !== null && kmLeft <= 500));
-      out.push({ name: name, dueDate: dueDate, dueOdo: c.km ? baseOdo + c.km : 0, daysLeft: daysLeft, kmLeft: kmLeft, over: over, soon: soon });
+      // km 周期补预测到期日期：按日均里程折算剩余里程所需天数；已超期（kmLeft<=0）不预测
+      var estDate = '';
+      if (c.km && kmLeft > 0) {
+        var kmPerDay = dailyKm(v);
+        if (kmPerDay > 0) {
+          var d = new Date();
+          d.setDate(d.getDate() + Math.round(kmLeft / kmPerDay));
+          estDate = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+        }
+      }
+      out.push({ name: name, dueDate: dueDate, estDate: estDate, dueOdo: c.km ? baseOdo + c.km : 0, daysLeft: daysLeft, kmLeft: kmLeft, over: over, soon: soon });
     });
     // 紧急的排前面
     out.sort(function (a, b) {

@@ -104,19 +104,22 @@
 
   /* ---------- 车辆视图 ---------- */
   function dueChipText(it) {
-    var detail;
+    var detail, byKm = false; // byKm = 文案展示的是里程维度（决定追加哪个预测日期）
     if (it.over) {
       if (it.kmLeft !== null && it.kmLeft < 0) detail = '超 ' + Math.abs(it.kmLeft) + 'km';
       else if (it.daysLeft !== null) detail = '已过 ' + Math.abs(it.daysLeft) + ' 天';
       else detail = '已到期';
     } else if (it.soon) {
-      if (it.kmLeft !== null && it.kmLeft <= 500) detail = '剩 ' + Math.max(0, it.kmLeft) + 'km';
+      if (it.kmLeft !== null && it.kmLeft <= 500) { detail = '剩 ' + Math.max(0, it.kmLeft) + 'km'; byKm = true; }
       else detail = '剩 ' + it.daysLeft + ' 天';
     } else {
-      if (it.kmLeft !== null && (it.daysLeft === null || it.kmLeft / (it.daysLeft || 1) > 8)) detail = '剩 ' + it.kmLeft + 'km';
+      if (it.kmLeft !== null && (it.daysLeft === null || it.kmLeft / (it.daysLeft || 1) > 8)) { detail = '剩 ' + it.kmLeft + 'km'; byKm = true; }
       else if (it.daysLeft !== null) detail = '剩 ' + it.daysLeft + ' 天';
       else detail = '';
     }
+    // 原文案后追加预测到期日期：里程维度用估算 estDate、时间维度用月周期 dueDate；已过期不追加
+    var pred = it.over ? '' : (byKm ? (it.estDate || it.dueDate) : (it.dueDate || it.estDate));
+    if (detail && pred) detail += '（约 ' + fmtDate(pred) + '）';
     return detail ? it.name + ' · ' + detail : it.name;
   }
   function dueChipClass(it) { return it.over ? 'over' : (it.soon ? 'warn' : ''); }
