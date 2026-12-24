@@ -14,7 +14,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)，文件名 日期_版本号.json
  */
 window.CC = window.CC || {};
-window.CC.version = '1.2.0';
+window.CC.version = '1.3.0';
 
 (function () {
   'use strict';

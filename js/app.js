@@ -998,6 +998,7 @@
 
   /* ---------- 标签页切换 ---------- */
   var TABS = ['vehicles', 'service', 'fuel', 'me'];
+  var FAB_TEXT = { vehicles: '＋ 新车', service: '＋ 记保养', fuel: '＋ 记加油', me: '' };
   function switchTab(tab) {
     state.tab = tab;
     TABS.forEach(function (t) {
@@ -1007,6 +1008,9 @@
       view.classList.toggle('active', t === tab);
       btn.classList.toggle('on', t === tab);
     });
+    var fab = $('fab'); // 浮动按钮随标签页变文案；「我的」页无新增操作，隐藏
+    fab.textContent = FAB_TEXT[tab];
+    fab.style.display = tab === 'me' ? 'none' : '';
     refresh();
   }
   TABS.forEach(function (t) {
@@ -1015,7 +1019,6 @@
   });
 
   /* ---------- 浮动按钮 ---------- */
-  var FAB_TEXT = { vehicles: '＋ 新车', service: '＋ 记保养', fuel: '＋ 记加油', me: '' };
   $('fab').addEventListener('click', function () {
     if (state.tab === 'vehicles') openVehicleForm(null);
     else if (state.tab === 'service') openServiceForm(null);
