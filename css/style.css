@@ -421,6 +421,32 @@ input, textarea, select { font-family: inherit; }
 .cycle-head .c3 { flex: 1; }
 .cycle-head .c4 { flex: none; width: 30px; }
 
+/* 周期项（行 + 推荐备注小字） */
+.cycle-item { padding: 3px 0 6px; border-bottom: 1px dashed var(--line); }
+.cycle-item .cycle-row { border-bottom: none; padding: 4px 0 0; }
+.ci-note { font-size: 11px; color: var(--muted); padding: 4px 2px 0; line-height: 1.5; }
+.cycle-btns { display: flex; gap: 8px; margin-top: 10px; }
+.cycle-btns .btn { flex: 1; }
+
+/* 推荐清单弹层 */
+.rec-item {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 11px 2px;
+  border-bottom: 1px dashed var(--line);
+  cursor: pointer;
+}
+.rec-item.added { opacity: .5; cursor: default; }
+.rec-item .rec-check { width: 17px; height: 17px; flex: none; margin-top: 3px; accent-color: var(--primary); }
+.rec-item .rec-main { flex: 1; min-width: 0; }
+.rec-item .rec-main b { font-size: 14px; }
+.rec-item .rec-cycle { display: block; font-size: 12px; color: var(--primary-deep); margin-top: 2px; }
+.rec-item .rec-note { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; line-height: 1.5; }
+.rec-item .rec-tag {
+  flex: none; margin-top: 3px;
+  font-size: 10px; padding: 2px 8px; border-radius: 999px;
+  background: var(--ok-bg); color: var(--ok-ink);
+}
+
 /* 照片上传区 */
 .f-photos { display: flex; gap: 10px; padding: 4px 0; }
 .f-photo-slot {

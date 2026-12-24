@@ -4,7 +4,7 @@
  * 独立运行（直接打开模块页）为纯 localStorage，无服务器配置。
  * 数据模型：
  *   vehicle = { id, name, type:'car'|'moto'|'ev', plate, boughtDate, odo,
- *               cycles: { 项目名: {km, months} }（0 = 该维度不提醒） }
+ *               cycles: { 项目名: {km, months, note?} }（0 = 该维度不提醒，note 为可选备注） }
  *   service = { id, vehicleId, date, odo, items:[{name,cost}], cost, note, photos:[dataURL] }
  *   fuel    = { id, vehicleId, date, odo, liters, price, total, full,
  *               volume, paid }
@@ -14,7 +14,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)，文件名 日期_版本号.json
  */
 window.CC = window.CC || {};
-window.CC.version = '1.1.0';
+window.CC.version = '1.2.0';
 
 (function () {
   'use strict';
@@ -23,16 +23,26 @@ window.CC.version = '1.1.0';
   var DATA_KEY = { vehicles: 'cc_vehicles_v1', service: 'cc_service_v1', fuel: 'cc_fuel_v1' };
   var META_KEY = { vehicles: 'cc_meta_vehicles_v1', service: 'cc_meta_service_v1', fuel: 'cc_meta_fuel_v1' };
 
-  // 内置保养周期（km / 月，0 = 该维度不提醒）
+  // 内置保养周期（km / 月，0 = 该维度不提醒；第 4 项为可选备注 note）
   var DEFAULT_CYCLES = {
+    // 汽车（第三代哈弗H6，官方手册为主）
     car: [
-      ['机油机滤', 5000, 6], ['空气滤芯', 10000, 12], ['空调滤芯', 10000, 12],
-      ['刹车油', 40000, 24], ['刹车片', 30000, 0], ['电瓶', 0, 36], ['轮胎换位', 10000, 12]
+      ['机油机滤', 10000, 12, '4S 常建议 5000km 或半年'],
+      ['空气滤芯', 20000, 0], ['空调滤芯', 20000, 0],
+      ['刹车油', 40000, 24], ['冷却液', 40000, 24], ['火花塞', 40000, 0],
+      ['自动变速箱油', 80000, 48], ['发电机皮带', 100000, 0],
+      ['四驱分动器油', 80000, 0, '官方：首 4 万后每 8.5 万'],
+      ['轮胎', 80000, 60], ['电瓶', 0, 48], ['刹车片', 30000, 0]
     ],
+    // 摩托车（飞戈150 Pro 踏板车）
     moto: [
-      ['机油机滤', 2000, 6], ['空气滤芯', 6000, 12], ['链条/链油', 1000, 1],
-      ['刹车油', 20000, 24], ['电瓶', 0, 24]
+      ['机油机滤', 3000, 6, '首保 1000km'],
+      ['空气滤芯', 10000, 0, '每 6000km 清理'],
+      ['传动皮带/普利珠', 20000, 0, '2 万检查，3 万左右视磨损更换'],
+      ['刹车油', 0, 24], ['冷却液', 0, 24],
+      ['刹车片', 20000, 0], ['轮胎', 30000, 60, '看胎纹']
     ],
+    // 电动车
     ev: [
       ['空调滤芯', 10000, 12], ['刹车油', 40000, 24], ['电池检查', 0, 12]
     ]
@@ -95,7 +105,11 @@ window.CC.version = '1.1.0';
         if (!it || typeof it !== 'object') return;
         var name = String(k).trim();
         if (!name) return;
-        out[name] = { km: Math.max(0, Math.round(+it.km || 0)), months: Math.max(0, Math.round(+it.months || 0)) };
+        // 注意：不能用 var c 命名，会函数级提升遮蔽外层参数 c（曾致车辆保存崩溃）
+        var cell = { km: Math.max(0, Math.round(+it.km || 0)), months: Math.max(0, Math.round(+it.months || 0)) };
+        var note = String(it.note || '').trim(); // 旧数据无 note 字段时自然跳过
+        if (note) cell.note = note.slice(0, 60);
+        out[name] = cell;
       });
     }
     return out;
@@ -118,7 +132,9 @@ window.CC.version = '1.1.0';
   function defaultCycles(type) {
     var out = {};
     (DEFAULT_CYCLES[type] || []).forEach(function (row) {
-      out[row[0]] = { km: row[1], months: row[2] };
+      var c = { km: row[1], months: row[2] };
+      if (row[3]) c.note = row[3];
+      out[row[0]] = c;
     });
     return out;
   }
@@ -223,6 +239,15 @@ window.CC.version = '1.1.0';
   };
 
   store.save = persist;
+
+  // 按名称查内置推荐周期（单项表单自动填值 / 推荐清单用）；无匹配返回 null
+  store.recommendCycle = function (type, name) {
+    var list = DEFAULT_CYCLES[type] || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i][0] === name) return { km: list[i][1], months: list[i][2], note: list[i][3] || '' };
+    }
+    return null;
+  };
 
   // 数据版本刷新 + 标脏；数据与 meta 一并落盘（所有写操作都经此持久化）
   store.bump = function (name) {

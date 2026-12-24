@@ -3,7 +3,7 @@
   'use strict';
 
   var S = window.CC.store;
-  var VERSION = window.CC.version;
+  var VERSION = window.CC.version; // 取自 store.js 的 CC.version，当前 1.2.0
   var hosted = !!window.XJ;
 
   /* ---------- 小工具 ---------- */
@@ -23,6 +23,13 @@
   // 油价（元/升）= 实付金额 ÷ 加油量；只填其一返回 0（显示层按 0 = 不显示）
   function fmtUnitPrice(volume, paid) {
     return (volume > 0 && paid > 0) ? Math.round(paid / volume * 100) / 100 : 0;
+  }
+  // 周期文案（推荐清单展示用）：公里/月先到为准，0 值维度不显示；满 1 万公里按「X 万公里」
+  function cycleText(km, months) {
+    var parts = [];
+    if (km > 0) parts.push(km >= 10000 ? (Math.round(km / 1000) / 10) + ' 万公里' : km + ' km');
+    if (months > 0) parts.push(months + ' 个月');
+    return parts.join(' / ') || '只记不提醒';
   }
   var toastTimer = null;
   function toast(msg) {
@@ -239,37 +246,62 @@
   function openCycleForm(vid) {
     var v = S.vehicle(vid);
     if (!v) return;
+    var recs = S.DEFAULT_CYCLES[v.type] || [];
     var rows = Object.keys(v.cycles).map(function (name) {
       var c = v.cycles[name];
-      return cycleRowHtml(name, c.km, c.months);
+      return cycleRowHtml(name, c.km, c.months, c.note);
     }).join('');
     openSheet(
       '<div class="f-title">保养周期 · ' + esc(v.name) + '</div>' +
       '<div class="f-sub">按里程或按时间先到为准；两栏都填 0 = 只记不提醒</div>' +
       '<div class="cycle-head"><div class="c1">项目</div><div class="c2">间隔 km</div><div class="c3">间隔月</div><div class="c4"></div></div>' +
       '<div id="cyRows">' + rows + '</div>' +
-      '<button class="btn block sm" id="cyAdd" style="margin-top:10px">＋ 添加项目</button>' +
-      '<div class="f-hint">清空全部项目 = 不做保养提醒；保养记录里选择项目会自动计算到期时间。</div>' +
+      '<div class="cycle-btns">' +
+      '<button class="btn sm" id="cyAdd">＋ 添加项目</button>' +
+      (recs.length ? '<button class="btn sm" id="cyRec">＋ 推荐清单</button>' : '') +
+      '</div>' +
+      '<div class="f-hint">填项目名可自动带出推荐周期（可修改）；清空全部项目 = 不做保养提醒。</div>' +
       '<button class="btn primary block f-submit" id="cySave">保存周期</button>'
     );
     $('cyAdd').addEventListener('click', function () {
       var div = document.createElement('div');
-      div.innerHTML = cycleRowHtml('', '', '');
+      div.innerHTML = cycleRowHtml('', '', '', '');
       $('cyRows').appendChild(div.firstChild);
     });
+    var recBtn = $('cyRec');
+    if (recBtn) recBtn.addEventListener('click', function () { openRecommendSheet(vid); });
     $('cyRows').addEventListener('click', function (e) {
       var del = e.target.closest('.ci-del');
-      if (del) del.parentNode.remove();
+      if (del) del.closest('.cycle-item').remove();
+    });
+    // 名称匹配内置推荐：周期两栏为空时自动填推荐值（用户可改），下方小字显示备注
+    $('cyRows').addEventListener('input', function (e) {
+      var input = e.target.closest('.ci-name');
+      if (!input) return;
+      var item = input.closest('.cycle-item');
+      var rec = S.recommendCycle(v.type, input.value.trim());
+      var noteEl = item.querySelector('.ci-note');
+      if (!rec) { noteEl.hidden = true; return; }
+      var kmEl = item.querySelector('.ci-km'), moEl = item.querySelector('.ci-mo');
+      if (kmEl.value === '' && moEl.value === '') {
+        kmEl.value = rec.km || '';
+        moEl.value = rec.months || '';
+      }
+      if (rec.note) { noteEl.textContent = rec.note; noteEl.hidden = false; }
+      else noteEl.hidden = true;
     });
     $('cySave').addEventListener('click', function () {
       var cycles = {};
-      Array.prototype.forEach.call($('cyRows').children, function (row) {
+      Array.prototype.forEach.call($('cyRows').querySelectorAll('.cycle-row'), function (row) {
         var name = row.querySelector('.ci-name').value.trim().slice(0, 30);
         if (!name || cycles[name]) return;
-        cycles[name] = {
+        var c = {
           km: Math.max(0, Math.round(+row.querySelector('.ci-km').value || 0)),
           months: Math.max(0, Math.round(+row.querySelector('.ci-mo').value || 0))
         };
+        var noteEl = row.parentNode.querySelector('.ci-note');
+        if (noteEl && !noteEl.hidden && noteEl.textContent) c.note = noteEl.textContent.slice(0, 60);
+        cycles[name] = c;
       });
       S.updateVehicle(vid, { cycles: cycles });
       toast('周期已保存');
@@ -277,13 +309,64 @@
       refresh();
     });
   }
-  function cycleRowHtml(name, km, months) {
-    return '<div class="cycle-row">' +
+  function cycleRowHtml(name, km, months, note) {
+    return '<div class="cycle-item">' +
+      '<div class="cycle-row">' +
       '<input class="f-input ci-name" value="' + esc(name) + '" placeholder="如 机油机滤">' +
       '<input class="f-input ci-km" type="number" min="0" value="' + (km || '') + '" placeholder="5000">' +
       '<input class="f-input ci-mo" type="number" min="0" value="' + (months || '') + '" placeholder="6">' +
       '<button class="ci-del">✕</button>' +
+      '</div>' +
+      '<div class="ci-note"' + (note ? '>' : ' hidden>') + (note ? esc(note) : '') + '</div>' +
       '</div>';
+  }
+
+  /* ---------- 从推荐清单批量添加 ----------
+   * 按车辆类型列出内置推荐项：默认勾选「尚未添加」的项；
+   * 已存在的灰显标「已添加」不可再选；添加所选合并进该车周期。
+   */
+  function openRecommendSheet(vid) {
+    var v = S.vehicle(vid);
+    if (!v) return;
+    var list = S.DEFAULT_CYCLES[v.type] || [];
+    if (!list.length) { toast('该类型暂无推荐清单'); return; }
+    var html = list.map(function (row, i) {
+      var has = !!v.cycles[row[0]];
+      var note = row[3] || '';
+      return '<label class="rec-item' + (has ? ' added' : '') + '">' +
+        '<input type="checkbox" class="rec-check" data-i="' + i + '"' + (has ? ' disabled' : ' checked') + '>' +
+        '<span class="rec-main"><b>' + esc(row[0]) + '</b>' +
+        '<span class="rec-cycle">' + cycleText(row[1], row[2]) + '</span>' +
+        (note ? '<span class="rec-note">' + esc(note) + '</span>' : '') +
+        '</span>' +
+        (has ? '<span class="rec-tag">已添加</span>' : '') +
+        '</label>';
+    }).join('');
+    openSheet(
+      '<div class="f-title">推荐清单 · ' + esc(v.name) + '</div>' +
+      '<div class="f-sub">按' + (S.TYPE_LABEL[v.type] || '车辆') + '常见周期预选，可取消勾选；已添加项目不会重复加</div>' +
+      '<div id="recList">' + html + '</div>' +
+      '<button class="btn primary block f-submit" id="recAdd">添加所选</button>'
+    );
+    $('recAdd').addEventListener('click', function () {
+      var cycles = {};
+      Object.keys(v.cycles).forEach(function (k) { cycles[k] = v.cycles[k]; }); // 已有周期原样保留
+      var n = 0;
+      Array.prototype.forEach.call($('recList').querySelectorAll('.rec-check'), function (cb) {
+        if (!cb.checked || cb.disabled) return;
+        var row = list[+cb.getAttribute('data-i')];
+        if (!row || cycles[row[0]]) return;
+        var c = { km: row[1], months: row[2] };
+        if (row[3]) c.note = row[3];
+        cycles[row[0]] = c;
+        n++;
+      });
+      if (!n) { toast('未选择要添加的项目'); return; }
+      S.updateVehicle(vid, { cycles: cycles });
+      toast('已添加 ' + n + ' 项');
+      refresh();
+      openCycleForm(vid); // 回到周期页可直接看到新项目
+    });
   }
 
   /* ---------- 保养视图 ---------- */
